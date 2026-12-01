@@ -47,3 +47,27 @@ export async function descargarPdfOrden(orden) {
     throw e
   }
 }
+
+// Descarga masiva: un ZIP con un PDF por orden, o un solo PDF con todas.
+export async function descargarPdfsOrdenes(ids, formato = 'zip') {
+  try {
+    const res = await api.post('/ordenes/pdf', { ids, formato }, { responseType: 'blob' })
+    const hoy = new Date().toISOString().slice(0, 10)
+    const url = URL.createObjectURL(res.data)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `ordenes-de-compra-${hoy}.${formato === 'zip' ? 'zip' : 'pdf'}`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    URL.revokeObjectURL(url)
+  } catch (e) {
+    if (e.response?.data instanceof Blob) {
+      try {
+        const detalle = JSON.parse(await e.response.data.text()).detail
+        if (detalle) e.response.data = { detail: detalle }
+      } catch { /* sin detalle legible */ }
+    }
+    throw e
+  }
+}

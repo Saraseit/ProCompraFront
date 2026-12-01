@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Search, X, Paperclip, ShoppingCart, SearchX, Filter, Link2, Trash2 } from 'lucide-react'
+import { Search, X, Paperclip, ShoppingCart, SearchX, Filter, Link2, Trash2, Download, FileArchive, FileText } from 'lucide-react'
 import api from '../api'
 import { ESTADOS, money, fechaCorta, mensajeError, puedeBorrarTodo } from '../constants'
 import { useToast, useConfirm } from '../ui/feedback-context'
@@ -7,7 +7,7 @@ import { CargaTarjetas } from '../ui/Carga'
 import Vacio from '../ui/Vacio'
 import { C } from '../ui/tema'
 import ModalOrden, { Badge } from './orden/ModalOrden'
-import { descargarPdfOrden } from './orden/archivos'
+import { descargarPdfOrden, descargarPdfsOrdenes } from './orden/archivos'
 
 export default function Ordenes({ usuario, filtroInicial = '', onCambio, abrirOrdenId, onAbierta }) {
   const [ordenes, setOrdenes] = useState([])
@@ -17,9 +17,12 @@ export default function Ordenes({ usuario, filtroInicial = '', onCambio, abrirOr
   const [busqueda, setBusqueda] = useState('')
   const [buscadorActivo, setBuscadorActivo] = useState(false)
   const [ordenAbierta, setOrdenAbierta] = useState(null)
-  // Modo de borrado (solo admin): las tarjetas se marcan en vez de abrirse.
+  // Modo de selección: las tarjetas se marcan en vez de abrirse, para borrarlas
+  // (solo admin) o para descargar sus PDF de una vez.
   const [marcadas, setMarcadas] = useState(null)
+  const [modo, setModo] = useState(null)
   const [borrando, setBorrando] = useState(false)
+  const [descargando, setDescargando] = useState(null)
   const toast = useToast()
   const confirmar = useConfirm()
 
@@ -80,6 +83,22 @@ export default function Ordenes({ usuario, filtroInicial = '', onCambio, abrirOr
 
   const nMarcadas = marcadas ? Object.values(marcadas).filter(Boolean).length : 0
   const marcar = (id) => setMarcadas((m) => ({ ...m, [id]: !m[id] }))
+  const entrar = (m) => { setModo(m); setMarcadas({}) }
+  const salir = () => { setModo(null); setMarcadas(null) }
+
+  async function descargarMarcadas(formato) {
+    const ids = Object.keys(marcadas).filter((id) => marcadas[id])
+    setDescargando(formato)
+    try {
+      await descargarPdfsOrdenes(ids, formato)
+      toast(formato === 'zip' ? `Se descargó un ZIP con ${ids.length} PDF` : `Se descargó un PDF con ${ids.length} orden${ids.length === 1 ? '' : 'es'}`)
+      salir()
+    } catch (e) {
+      toast('No se pudieron descargar los PDF: ' + mensajeError(e), 'error')
+    } finally {
+      setDescargando(null)
+    }
+  }
 
   async function borrarMarcadas() {
     const ids = Object.keys(marcadas).filter((id) => marcadas[id])
@@ -97,7 +116,7 @@ export default function Ordenes({ usuario, filtroInicial = '', onCambio, abrirOr
       toast(`Se borraron ${data.borradas} orden(es)`
         + (data.requerimientos_borrados ? ` y ${data.requerimientos_borrados} requerimiento(s)` : '')
         + (data.requerimientos_liberados ? `; ${data.requerimientos_liberados} requerimiento(s) volvieron a pendientes` : ''))
-      setMarcadas(null)
+      salir()
       await cargarOrdenes()
       if (onCambio) onCambio()
     } catch (e) {
@@ -129,8 +148,14 @@ export default function Ordenes({ usuario, filtroInicial = '', onCambio, abrirOr
           </p>
         </div>
         <div style={{ display:'flex', gap:10, flexWrap:'wrap' }}>
+        {!marcadas && (
+          <button style={s.btnDescarga} onClick={() => entrar('pdf')}
+            title="Marcar varias órdenes y descargar sus PDF de una vez">
+            <Download size={14} /> Descargar PDFs
+          </button>
+        )}
         {puedeBorrarTodo(usuario.rol) && !marcadas && (
-          <button style={s.btnBorrar} onClick={() => setMarcadas({})}
+          <button style={s.btnBorrar} onClick={() => entrar('borrar')}
             title="Marcar órdenes para borrarlas por completo (solo admin)">
             <Trash2 size={14} /> Borrar órdenes
           </button>
@@ -146,13 +171,41 @@ export default function Ordenes({ usuario, filtroInicial = '', onCambio, abrirOr
         </div>
       </div>
 
-      {marcadas && (
+      {marcadas && modo === 'pdf' && (
+        <div style={s.barraDescarga}>
+          <span style={{ flex:1, minWidth:200 }}>
+            <b>Descarga de PDFs.</b> Marca las órdenes · {nMarcadas} marcada{nMarcadas === 1 ? '' : 's'}
+          </span>
+          {visibles.length > 0 && (
+            <button style={s.btnGhost} onClick={() => setMarcadas(
+              nMarcadas === visibles.length && visibles.every((o) => marcadas[o.id])
+                ? {} : Object.fromEntries(visibles.map((o) => [o.id, true])))}>
+              {nMarcadas === visibles.length && visibles.every((o) => marcadas[o.id]) ? 'Desmarcar todas' : `Marcar las ${visibles.length} visibles`}
+            </button>
+          )}
+          <button style={s.btnGhost} onClick={salir}>Cancelar</button>
+          <button style={{ ...s.btnGhost, opacity: nMarcadas && !descargando ? 1 : 0.45 }}
+            disabled={!nMarcadas || !!descargando} onClick={() => descargarMarcadas('unido')}
+            title="Todas las órdenes en un solo PDF, una por hoja (para imprimir)">
+            <FileText size={14} style={{ verticalAlign:'-2px', marginRight:5 }} />
+            {descargando === 'unido' ? 'Generando...' : 'Un solo PDF'}
+          </button>
+          <button style={{ ...s.btnDescargar, opacity: nMarcadas && !descargando ? 1 : 0.45 }}
+            disabled={!nMarcadas || !!descargando} onClick={() => descargarMarcadas('zip')}
+            title="Un ZIP con un PDF por orden">
+            <FileArchive size={14} style={{ verticalAlign:'-2px', marginRight:5 }} />
+            {descargando === 'zip' ? 'Generando...' : `Descargar ${nMarcadas || ''} en ZIP`}
+          </button>
+        </div>
+      )}
+
+      {marcadas && modo === 'borrar' && (
         <div style={s.barraBorrar}>
           <span style={{ flex:1, minWidth:200 }}>
             <b>Borrado definitivo.</b> Marca las órdenes de prueba o con error ·{' '}
             {nMarcadas} marcada{nMarcadas === 1 ? '' : 's'}
           </span>
-          <button style={s.btnGhost} onClick={() => setMarcadas(null)}>Cancelar</button>
+          <button style={s.btnGhost} onClick={salir}>Cancelar</button>
           <button style={{ ...s.btnPeligro, opacity: nMarcadas && !borrando ? 1 : 0.45 }}
             disabled={!nMarcadas || borrando} onClick={borrarMarcadas}>
             {borrando ? 'Borrando...' : `Borrar ${nMarcadas || ''} definitivamente`}
@@ -188,7 +241,7 @@ export default function Ordenes({ usuario, filtroInicial = '', onCambio, abrirOr
         {visibles.map((o) => (
           <button key={o.id} className="pc-elevable" aria-pressed={marcadas ? !!marcadas[o.id] : undefined}
             style={{ ...s.card, borderLeft: `4px solid ${(ESTADOS[o.estado] || ESTADOS.borrador).color}`,
-                     ...(marcadas?.[o.id] ? s.cardMarcada : {}) }}
+                     ...(marcadas?.[o.id] ? (modo === 'pdf' ? s.cardElegida : s.cardMarcada) : {}) }}
             onClick={() => (marcadas ? marcar(o.id) : abrirOrden(o))}>
             <div style={s.cardTop}>
               <span style={s.folioTag}>
@@ -289,6 +342,13 @@ const s = {
   btnPeligro: { background:'var(--pc-rojo-solido)', color:'#fff', border:'none', padding:'10px 16px', borderRadius:9,
                 fontSize:13, fontWeight:600, cursor:'pointer' },
   cardMarcada: { outline:'2px solid var(--pc-rojo)', outlineOffset:-1, background:'var(--pc-rojo-bg)' },
+  cardElegida: { outline:'2px solid var(--pc-aqua)', outlineOffset:-1, background:'var(--pc-aqua-bg)' },
+  btnDescarga: { background:'var(--pc-superficie)', border:'1px solid var(--pc-borde)', padding:'9px 12px', borderRadius:8,
+                 fontSize:13, fontWeight:600, cursor:'pointer', color:'var(--pc-tinta)', display:'inline-flex', alignItems:'center', gap:6 },
+  barraDescarga: { display:'flex', alignItems:'center', gap:10, flexWrap:'wrap', padding:'11px 14px', marginBottom:14,
+                   borderRadius:10, background:'var(--pc-aqua-bg)', border:'1px solid var(--pc-aqua)', color:'var(--pc-tinta)', fontSize:13 },
+  btnDescargar: { background:'var(--pc-aqua-solido)', color:'#fff', border:'none', padding:'10px 16px', borderRadius:9,
+                  fontSize:13, fontWeight:600, cursor:'pointer' },
   btnGhost: { background:'var(--pc-superficie)', border:'1px solid var(--pc-borde)', padding:'10px 16px', borderRadius:9, fontSize:13, fontWeight:600, cursor:'pointer', color:'var(--pc-tinta)' },
   complemento: { alignSelf:'flex-start', display:'inline-flex', alignItems:'center', gap:4, fontSize:11, fontWeight:600,
                  color:C.aqua, background:C.aquaBg, padding:'2px 8px', borderRadius:20 },
