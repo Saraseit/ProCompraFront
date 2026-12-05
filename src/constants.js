@@ -127,17 +127,33 @@ export const UNIDADES = ['PZA', 'CAJA', 'LITRO', 'KILO', 'CUBETA', 'BOTE', 'CORT
 
 // Mismo cálculo que el backend (app/utils/ajustes.py): el descuento (importe o
 // porcentaje) se resta del subtotal y el IVA 16 % va sobre lo que queda, salvo
-// que la orden sea sin IVA. `orden` aporta descuento_tipo, descuento_valor y con_iva.
+// que la orden sea sin IVA. Con iva_incluido los precios ya traen IVA: el total
+// es la suma menos el descuento y de ahí se separa el IVA (subtotal y descuento
+// quedan sin IVA). `orden` aporta descuento_tipo, descuento_valor, con_iva e iva_incluido.
 const centavos = (n) => Math.round((n + Number.EPSILON) * 100) / 100
 
+export const MODOS_IVA = [
+  ['mas_iva', 'Más IVA 16 %'],
+  ['incluido', 'IVA incluido'],
+  ['sin_iva', 'Sin IVA'],
+]
+export const modoIva = (orden = {}) =>
+  orden.con_iva === false ? 'sin_iva' : orden.iva_incluido ? 'incluido' : 'mas_iva'
+
 export const totalesOrden = (partidas, orden = {}) => {
-  const subtotal = centavos(partidas.reduce((s, p) => s + (Number(p.cantidad) || 0) * (Number(p.precio_unitario) || 0), 0))
+  const suma = centavos(partidas.reduce((s, p) => s + (Number(p.cantidad) || 0) * (Number(p.precio_unitario) || 0), 0))
   const valor = Number(orden.descuento_valor) || 0
-  const descuento = orden.descuento_tipo === 'porcentaje' ? centavos(subtotal * Math.min(valor, 100) / 100)
-    : orden.descuento_tipo === 'importe' ? Math.min(centavos(valor), subtotal) : 0
-  const base = centavos(subtotal - descuento)
+  const descuento = orden.descuento_tipo === 'porcentaje' ? centavos(suma * Math.min(valor, 100) / 100)
+    : orden.descuento_tipo === 'importe' ? Math.min(centavos(valor), suma) : 0
+  if (modoIva(orden) === 'incluido') {
+    const total = centavos(suma - descuento)
+    const base = centavos(total / 1.16)
+    const subtotal = centavos(suma / 1.16)
+    return { suma, subtotal, descuento: centavos(subtotal - base), iva: centavos(total - base), total }
+  }
+  const base = centavos(suma - descuento)
   const iva = orden.con_iva === false ? 0 : centavos(base * 0.16)
-  return { subtotal, descuento, iva, total: centavos(base + iva) }
+  return { suma, subtotal: suma, descuento, iva, total: centavos(base + iva) }
 }
 
 export const totalConIva = (partidas, orden) => totalesOrden(partidas, orden).total

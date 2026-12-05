@@ -25,6 +25,7 @@ export const EXTRAS = [
   ['devueltas', 'Devueltas por contabilidad'],
   ['con_descuento', 'Con descuento'],
   ['sin_iva', 'Sin IVA'],
+  ['iva_incluido', 'Precios con IVA incluido'],
   ['sin_contrato', 'Con partidas sin contrato'],
 ]
 
@@ -94,6 +95,7 @@ export function filtrar(ordenes, f, termino = '') {
       case 'devueltas': if (!(o.estado === 'borrador' && o.motivo_devolucion)) return false; break
       case 'con_descuento': if (!(Number(o.descuento) > 0)) return false; break
       case 'sin_iva': if (o.con_iva !== false) return false; break
+      case 'iva_incluido': if (!(o.con_iva !== false && o.iva_incluido)) return false; break
       case 'sin_contrato': if (!(o.partidas || []).some((p) => !(p.contrato || '').trim())) return false; break
       default: break
     }

@@ -39,9 +39,11 @@ export default function Surtido({ orden, onClose, onHecho }) {
   const invalida = filas.find((f) => f.surtida === '' || Number(f.surtida) < 0 || Number(f.surtida) > f.pedida)
   const nadaSurtido = filas.every((f) => Number(f.surtida) === 0)
 
-  // La orden original conserva su descuento y su IVA; el complemento nace sin descuento.
+  // La orden original conserva su descuento y su IVA; el complemento hereda cómo
+  // va el IVA (precios capturados igual) pero nace sin descuento.
   const queda = totalConIva(filas.map((f) => ({ cantidad: f.surtida, precio_unitario: f.precioOriginal })), orden)
-  const complemento = totalConIva(aComplemento.map((f) => ({ cantidad: f.pedida - Number(f.surtida), precio_unitario: f.precio })))
+  const complemento = totalConIva(aComplemento.map((f) => ({ cantidad: f.pedida - Number(f.surtida), precio_unitario: f.precio })),
+    { con_iva: orden.con_iva, iva_incluido: orden.iva_incluido })
   const provComp = proveedores.find((p) => p.id === proveedorId)
 
   const errores = []

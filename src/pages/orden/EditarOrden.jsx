@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Plus, Trash2, BellRing } from 'lucide-react'
 import api from '../../api'
-import { UNIDADES, money, mensajeError, totalesOrden } from '../../constants'
+import { UNIDADES, money, mensajeError, totalesOrden, MODOS_IVA, modoIva } from '../../constants'
 import Modal, { ModalHead, Label } from '../../ui/Modal'
 import ComboProveedor from '../../ui/ComboProveedor'
 import { useToast } from '../../ui/feedback-context'
@@ -33,7 +33,9 @@ export default function EditarOrden({ orden, onClose, onGuardado }) {
   const conDescuentos = 'con_iva' in orden
   const [descTipo, setDescTipo] = useState(orden.descuento_tipo || 'ninguno')
   const [descValor, setDescValor] = useState(orden.descuento_tipo ? String(Number(orden.descuento_valor)) : '')
-  const [conIva, setConIva] = useState(orden.con_iva !== false)
+  // Fase 10: «IVA incluido» solo si la orden trae la columna iva_incluido.
+  const conIncluido = 'iva_incluido' in orden
+  const [modo, setModo] = useState(modoIva(orden))
   const [guardando, setGuardando] = useState(false)
   const [intento, setIntento] = useState(false)
   const toast = useToast()
@@ -50,7 +52,8 @@ export default function EditarOrden({ orden, onClose, onGuardado }) {
     setFilas((fs) => fs.map((f) => (f.clave === clave ? { ...f, [campo]: valor } : f)))
   const quitar = (clave) => setFilas((fs) => fs.filter((f) => f.clave !== clave))
 
-  const config = { descuento_tipo: descTipo === 'ninguno' ? null : descTipo, descuento_valor: descValor, con_iva: conIva }
+  const config = { descuento_tipo: descTipo === 'ninguno' ? null : descTipo, descuento_valor: descValor,
+                   con_iva: modo !== 'sin_iva', iva_incluido: modo === 'incluido' }
   const t = totalesOrden(filas, config)
   const total = t.total
   const diferencia = Math.round((total - Number(orden.total || 0)) * 100) / 100
@@ -66,7 +69,7 @@ export default function EditarOrden({ orden, onClose, onGuardado }) {
     const v = Number(descValor)
     if (descValor === '' || !(v > 0)) errores.push('Captura el descuento o elige «Sin descuento».')
     else if (descTipo === 'porcentaje' && v > 100) errores.push('El descuento no puede pasar de 100 %.')
-    else if (descTipo === 'importe' && v > t.subtotal) errores.push(`El descuento no puede ser mayor que el subtotal (${money(t.subtotal)}).`)
+    else if (descTipo === 'importe' && v > t.suma) errores.push(`El descuento no puede ser mayor que la suma de las partidas (${money(t.suma)}).`)
   }
   if (!borrador && !motivo.trim()) errores.push('Explica el motivo del cambio.')
   const puede = !errores.length && !guardando
@@ -86,7 +89,8 @@ export default function EditarOrden({ orden, onClose, onGuardado }) {
         ...(conDescuentos ? {
           descuento_tipo: descTipo,
           descuento_valor: descTipo === 'ninguno' ? 0 : Number(descValor),
-          con_iva: conIva,
+          con_iva: modo !== 'sin_iva',
+          ...(conIncluido ? { iva_incluido: modo === 'incluido' } : {}),
         } : {}),
       })
       toast(borrador ? 'Orden actualizada' : `Orden #${orden.folio} modificada · se avisó a administración y contabilidad`)
@@ -125,7 +129,7 @@ export default function EditarOrden({ orden, onClose, onGuardado }) {
                 <th style={s.th}>Concepto</th>
                 <th style={{ ...s.th, width: 90 }}>Cant.</th>
                 <th style={{ ...s.th, width: 110 }}>Unidad</th>
-                <th style={{ ...s.th, width: 110 }}>P. unit.</th>
+                <th style={{ ...s.th, width: 110 }}>{modo === 'incluido' ? 'P. unit. c/IVA' : 'P. unit.'}</th>
                 <th style={{ ...s.th, width: 120 }}>Contrato</th>
                 <th style={{ ...s.th, width: 110, textAlign: 'right' }}>Importe</th>
                 <th style={{ ...s.th, width: 40 }} />
@@ -198,20 +202,31 @@ export default function EditarOrden({ orden, onClose, onGuardado }) {
                 )}
               </div>
             </div>
-            <label style={e.checkIva}>
-              <input type="checkbox" checked={conIva} onChange={(ev) => setConIva(ev.target.checked)} />
-              <span>Lleva IVA 16 %<span style={e.nota}>Desmárcalo si se compra o paga sin IVA</span></span>
-            </label>
+            <div>
+              <Label>IVA</Label>
+              <div style={e.segmento} role="radiogroup" aria-label="Cómo va el IVA">
+                {MODOS_IVA.filter(([k]) => conIncluido || k !== 'incluido' || modo === 'incluido').map(([k, label]) => (
+                  <button key={k} type="button" role="radio" aria-checked={modo === k}
+                    style={{ ...e.segBtn, ...(modo === k ? e.segActivo : {}) }}
+                    onClick={() => setModo(k)}>{label}</button>
+                ))}
+              </div>
+              <span style={e.nota}>
+                {modo === 'incluido' ? 'Los precios capturados ya traen IVA: se separa del total'
+                  : modo === 'sin_iva' ? 'La compra o el pago van sin IVA' : 'Al subtotal se le suma el 16 %'}
+              </span>
+            </div>
           </div>
         )}
 
         <div style={e.desglose}>
-          <span>Subtotal</span><span>{money(t.subtotal)}</span>
+          {modo === 'incluido' && <><span>Suma de partidas (con IVA)</span><span>{money(t.suma)}</span></>}
+          <span>{modo === 'incluido' ? 'Subtotal sin IVA' : 'Subtotal'}</span><span>{money(t.subtotal)}</span>
           {t.descuento > 0 && <>
             <span>Descuento{descTipo === 'porcentaje' ? ` (${Number(descValor)} %)` : ''}</span>
             <span style={{ color: 'var(--pc-verde)' }}>−{money(t.descuento)}</span>
           </>}
-          <span>{conIva ? 'IVA 16 %' : 'Sin IVA'}</span><span>{money(t.iva)}</span>
+          <span>{modo === 'sin_iva' ? 'Sin IVA' : modo === 'incluido' ? 'IVA 16 % (incluido)' : 'IVA 16 %'}</span><span>{money(t.iva)}</span>
         </div>
 
         <div style={s.totalesEdicion}>
@@ -256,7 +271,6 @@ const e = {
   segActivo: { background: 'var(--pc-superficie)', color: 'var(--pc-tinta)', boxShadow: 'var(--pc-sombra-1)' },
   campoValor: { display: 'inline-flex', alignItems: 'center', gap: 6 },
   unidadValor: { fontSize: 13, color: 'var(--pc-gris)', fontWeight: 600 },
-  checkIva: { display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 13, cursor: 'pointer', paddingBottom: 4 },
   nota: { display: 'block', fontSize: 11.5, color: 'var(--pc-gris-3)', marginTop: 2 },
   desglose: { display: 'grid', gridTemplateColumns: 'auto auto', justifyContent: 'end', columnGap: 24, rowGap: 4,
               fontSize: 13, color: 'var(--pc-gris)', textAlign: 'right', paddingRight: 14 },
