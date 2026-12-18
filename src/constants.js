@@ -80,6 +80,12 @@ export const mensajeError = (e) => {
       .filter(Boolean)
     if (partes.length) return partes.join(' · ')
   }
+  if (e && e.isAxiosError && !e.response) {
+    return 'No hubo conexión con el servidor. Revisa tu internet o intenta de nuevo en un momento.'
+  }
+  if ([502, 503, 504].includes(e?.response?.status)) {
+    return 'El servidor no respondió. Intenta de nuevo en un momento.'
+  }
   return e?.message || 'Error desconocido'
 }
 

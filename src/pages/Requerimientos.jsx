@@ -58,14 +58,18 @@ export default function Requerimientos({ usuario, onOrdenCreada, onCambio }) {
     try { localStorage.setItem(CLAVE_VISTA, v) } catch { /* sin almacenamiento */ }
   }
 
+  const [intentoCarga, setIntentoCarga] = useState(0)
+
   useEffect(() => {
     const timer = setTimeout(async () => {
       setCargando(true)
       setError('')
       try {
-        const reqRes = await api.get('/requerimientos?estado=pendiente')
+        const [reqRes, provRes] = await Promise.all([
+          api.get('/requerimientos?estado=pendiente'),
+          api.get('/proveedores'),
+        ])
         setRequerimientos(reqRes.data)
-        const provRes = await api.get('/proveedores')
         setProveedores(provRes.data)
       } catch (e) {
         setError('Error al cargar datos: ' + mensajeError(e))
@@ -73,7 +77,7 @@ export default function Requerimientos({ usuario, onOrdenCreada, onCambio }) {
       setCargando(false)
     }, 300)
     return () => clearTimeout(timer)
-  }, [])
+  }, [intentoCarga])
 
   async function recargarReqs() {
     const reqRes = await api.get('/requerimientos?estado=pendiente')
@@ -208,7 +212,12 @@ export default function Requerimientos({ usuario, onOrdenCreada, onCambio }) {
   const puedeGenerar = nSel > 0 && !grupoSinProveedor && !generando
 
   if (cargando) return <CargaTabla filas={7} columnas={7} />
-  if (error) return <div style={s.error}>{error}</div>
+  if (error) return (
+    <div style={{ ...s.error, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+      <span style={{ flex: '1 1 240px' }}>{error}</span>
+      <button style={s.btnGhostLg} onClick={() => setIntentoCarga((n) => n + 1)}>Reintentar</button>
+    </div>
+  )
 
   return (
     <div>
