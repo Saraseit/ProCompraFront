@@ -130,6 +130,9 @@ export default function ModalOrden({ orden, usuario, onClose, onCambio, onDescar
   const nDocumentos = (orden.adjuntos?.length || 0) + (orden.facturas?.length || 0)
   const ultimaCancelacion = (orden.historial || []).find((h) => h.evento === 'Cancelada')
   const ultimoCambio = e !== 'borrador' && (orden.historial || []).find((h) => EVENTOS_CAMBIO.includes(h.evento))
+  const solicitud = orden.cancelacion
+  const cancelable = ['borrador', 'autorizacion', 'autorizada'].includes(e)
+  const puedeSolicitar = !conta && cancelable && !solicitud
   const puedeEditar = op && e !== 'rechazada'
   const puedeSurtir = op && ESTADOS_SURTIDO.includes(e)
   // Precio de cada partida contra su histórico (no aplica a una orden cancelada).
@@ -176,6 +179,45 @@ export default function ModalOrden({ orden, usuario, onClose, onCambio, onDescar
       'Cancelar orden')
     if (motivo) cambiarEstado('cancelar', 'rechazada', motivo, `Orden #${orden.folio} cancelada`)
   }
+
+  // Quien no es de contabilidad pide la cancelación; contabilidad la aprueba o la rechaza.
+  const solicitarCancelacion = async () => {
+    const motivo = await confirmar({
+      titulo: `Pedir que se cancele la orden #${orden.folio}`,
+      mensaje: 'Contabilidad recibe la solicitud y decide. Mientras tanto la orden sigue igual.',
+      pedirTexto: 'Motivo', textoBoton: 'Enviar solicitud', peligro: true,
+      placeholder: 'Por qué ya no se necesita esta orden',
+    })
+    if (motivo) ejecutar('solicitar', async () => {
+      await api.post('/cancelaciones', { tipo: 'orden', id: orden.id, motivo })
+      toast('Solicitud enviada a contabilidad')
+    })
+  }
+
+  const resolverSolicitud = async (aprobar) => {
+    const r = await confirmar(aprobar ? {
+      titulo: `Cancelar la orden #${orden.folio}`,
+      mensaje: `${solicitud.solicitante?.nombre || 'Alguien'} pidió cancelarla: «${solicitud.motivo}». `
+        + 'La orden se cancela y sus requerimientos regresan a la lista de pendientes.',
+      textoBoton: 'Aprobar y cancelar', peligro: true,
+    } : {
+      titulo: 'Rechazar la solicitud de cancelación',
+      mensaje: 'La orden sigue su curso. Se avisa a quien la pidió.',
+      pedirTexto: 'Motivo', textoBoton: 'Rechazar solicitud',
+      placeholder: 'Por qué no se cancela',
+    })
+    if (!r) return
+    ejecutar(aprobar ? 'aprobar' : 'rechazar', async () => {
+      await api.post(`/cancelaciones/${solicitud.id}/resolver`, aprobar ? { aprobar: true } : { aprobar: false, respuesta: r })
+      toast(aprobar ? `Orden #${orden.folio} cancelada` : 'Solicitud rechazada')
+    })
+  }
+
+  const botonSolicitar = (
+    <button style={{ ...bloqueado(s.btnDanger, ocupado), marginRight:'auto' }} disabled={ocupado} onClick={solicitarCancelacion}>
+      {etiqueta('solicitar', 'Solicitar cancelación')}
+    </button>
+  )
 
   // Solo admin: borra la orden de la base (capturas de prueba o con error).
   const borrarDefinitivo = async () => {
@@ -266,6 +308,29 @@ export default function ModalOrden({ orden, usuario, onClose, onCambio, onDescar
           {e === 'borrador' && orden.motivo_devolucion && (
             <div style={s.aviso}>
               <b>Contabilidad la devolvió para corrección:</b> {orden.motivo_devolucion}
+            </div>
+          )}
+
+          {solicitud && e !== 'rechazada' && (
+            <div style={{ ...s.aviso, display:'flex', alignItems:'center', gap:10, flexWrap:'wrap' }}>
+              <XCircle size={16} style={{ flex:'none' }} />
+              <span style={{ flex:'1 1 260px' }}>
+                <b>{solicitud.solicitante?.nombre || 'Alguien'} pidió cancelar esta orden:</b> {solicitud.motivo}
+                {!conta && <> · Esperando que contabilidad decida.</>}
+              </span>
+              {conta && (
+                <span style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
+                  <button style={{ ...bloqueado(s.btnGhost, ocupado), padding:'7px 12px' }} disabled={ocupado}
+                    onClick={() => resolverSolicitud(false)}>
+                    {etiqueta('rechazar', 'Rechazar')}
+                  </button>
+                  <button style={{ ...bloqueado(s.btnDanger, ocupado), padding:'7px 12px' }} disabled={ocupado || !cancelable}
+                    title={cancelable ? '' : 'La orden ya no se puede cancelar: rechaza la solicitud'}
+                    onClick={() => resolverSolicitud(true)}>
+                    {etiqueta('aprobar', 'Aprobar cancelación')}
+                  </button>
+                </span>
+              )}
             </div>
           )}
 
@@ -423,6 +488,7 @@ export default function ModalOrden({ orden, usuario, onClose, onCambio, onDescar
                   {etiqueta('cancelar', 'Cancelar orden')}
                 </button>
               )}
+              {puedeSolicitar && botonSolicitar}
               {op && (
                 <button style={bloqueado(s.btnPrimary, ocupado)} disabled={ocupado}
                   onClick={() => cambiarEstado('enviar', 'autorizacion', null, `Orden #${orden.folio} enviada a autorización`)}>
@@ -445,9 +511,10 @@ export default function ModalOrden({ orden, usuario, onClose, onCambio, onDescar
                 {procesando === 'autorizar' ? 'Procesando...' : <><Check size={15} /> Autorizar</>}
               </button>
             </div>
-          ) : (
+          ) : (<>
             <div style={s.info}><Info size={16} /> Esperando autorización de contabilidad.</div>
-          ))}
+            {puedeSolicitar && <div style={{ ...s.filaFin, marginTop:0 }}>{botonSolicitar}</div>}
+          </>))}
 
           {e === 'autorizada' && !aCredito && (conta ? (<>
             <PanelPago {...panelesComunes} />
@@ -456,9 +523,13 @@ export default function ModalOrden({ orden, usuario, onClose, onCambio, onDescar
                 {etiqueta('cancelar', 'Cancelar orden')}
               </button>
             </div>
-          </>) : (
+          </>) : (<>
             <div style={s.info}><Info size={16} /> Autorizada. Contabilidad está procesando el pago.</div>
-          ))}
+            {puedeSolicitar && <div style={{ ...s.filaFin, marginTop:0 }}>{botonSolicitar}</div>}
+          </>))}
+          {e === 'autorizada' && aCredito && puedeSolicitar && (
+            <div style={{ ...s.filaFin, marginTop:0 }}>{botonSolicitar}</div>
+          )}
 
           {aCredito && ['autorizada', 'recoleccion', 'comprobacion', 'cerrada'].includes(e) && conta && (
             <PanelPago {...panelesComunes} />

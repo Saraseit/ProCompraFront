@@ -1,9 +1,9 @@
 import { useState, useEffect } from 'react'
-import { Bell, BellOff, CheckCheck, PackageOpen, Pencil, TrendingUp, X } from 'lucide-react'
+import { Bell, BellOff, CheckCheck, PackageOpen, Pencil, TrendingUp, X, XCircle } from 'lucide-react'
 import { haceCuanto } from './avisos'
 import { C } from './tema'
 
-const ICONOS = { surtido: PackageOpen, modificacion: Pencil, precio: TrendingUp }
+const ICONOS = { surtido: PackageOpen, modificacion: Pencil, precio: TrendingUp, cancelacion: XCircle }
 
 // Campana con los avisos del usuario (cambios a órdenes en curso, surtidos parciales).
 export default function Campana({ avisos, onAbrirOrden }) {

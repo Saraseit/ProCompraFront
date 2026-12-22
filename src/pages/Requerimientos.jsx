@@ -1,8 +1,8 @@
 import { useState, useEffect, useMemo } from 'react'
-import { Plus, Pencil, ClipboardCheck, Sparkles, Trash2 } from 'lucide-react'
+import { Plus, Pencil, ClipboardCheck, Sparkles, Trash2, XCircle, Check } from 'lucide-react'
 import api from '../api'
 import {
-  money, mensajeError, fechaCorta, hoy, isoLocal, PROVEEDOR_VACIO, UNIDADES, esOperacion, puedeBorrarTodo, daCredito,
+  money, mensajeError, fechaCorta, hoy, isoLocal, PROVEEDOR_VACIO, UNIDADES, esOperacion, esContabilidad, puedeBorrarTodo, daCredito,
 } from '../constants'
 import Modal, { ModalHead, Label } from '../ui/Modal'
 import { useToast, useConfirm } from '../ui/feedback-context'
@@ -196,6 +196,45 @@ export default function Requerimientos({ usuario, onOrdenCreada, onCambio }) {
     }
   }
 
+  // Cancelación: los demás la piden; contabilidad cancela directo o resuelve la solicitud.
+  const [cancelando, setCancelando] = useState(null)
+  const conta = esContabilidad(usuario.rol)
+
+  async function accionCancelacion(r, accion) {
+    const quien = r.cancelacion?.solicitante?.nombre || 'Alguien'
+    const dialogos = {
+      pedir: { titulo: `Pedir que se cancele “${r.descripcion}”`,
+        mensaje: 'Contabilidad recibe la solicitud y decide. Mientras tanto sigue en pendientes.',
+        pedirTexto: 'Motivo', textoBoton: 'Enviar solicitud', peligro: true, placeholder: 'Por qué ya no se necesita' },
+      directo: { titulo: `Cancelar “${r.descripcion}”`,
+        mensaje: 'Sale de la lista de pendientes y ya no se le puede generar orden.',
+        textoBoton: 'Cancelar requerimiento', peligro: true },
+      aprobar: { titulo: `Cancelar “${r.descripcion}”`,
+        mensaje: `${quien} pidió cancelarlo: «${r.cancelacion?.motivo}». Sale de la lista de pendientes.`,
+        textoBoton: 'Aprobar y cancelar', peligro: true },
+      rechazar: { titulo: 'Rechazar la solicitud de cancelación',
+        mensaje: `Sigue en pendientes. Se avisa a ${quien}.`,
+        pedirTexto: 'Motivo', textoBoton: 'Rechazar solicitud', placeholder: 'Por qué no se cancela' },
+    }
+    const r2 = await confirmar(dialogos[accion])
+    if (!r2) return
+    setCancelando(r.id)
+    try {
+      if (accion === 'pedir') await api.post('/cancelaciones', { tipo: 'requerimiento', id: r.id, motivo: r2 })
+      else if (accion === 'directo') await api.delete(`/requerimientos/${r.id}`)
+      else await api.post(`/cancelaciones/${r.cancelacion.id}/resolver`,
+        accion === 'aprobar' ? { aprobar: true } : { aprobar: false, respuesta: r2 })
+      toast({ pedir: 'Solicitud enviada a contabilidad', directo: 'Requerimiento cancelado',
+              aprobar: 'Requerimiento cancelado', rechazar: 'Solicitud rechazada' }[accion])
+      if (accion !== 'pedir' && accion !== 'rechazar') setSel((x) => ({ ...x, [r.id]: false }))
+      await recargarReqs()
+    } catch (e) {
+      toast('Error: ' + mensajeError(e), 'error')
+    } finally {
+      setCancelando(null)
+    }
+  }
+
   const toggle = (id) => setSel((s) => ({ ...s, [id]: !s[id] }))
   const nSel = seleccionados.length
   // Almacén y compras conviven: los dos capturan, editan y generan órdenes.
@@ -330,7 +369,15 @@ export default function Requerimientos({ usuario, onOrdenCreada, onCambio }) {
                 <td style={s.td}>
                   <input type="checkbox" checked={!!sel[r.id]} onChange={() => toggle(r.id)} />
                 </td>
-                <td style={{...s.td, fontWeight:500}}>{r.descripcion}</td>
+                <td style={{...s.td, fontWeight:500}}>
+                  {r.descripcion}
+                  {r.cancelacion && (
+                    <div style={s.chipCancelacion} title={r.cancelacion.motivo}>
+                      <XCircle size={12} style={{ flex:'none' }} />
+                      Cancelación pedida por {r.cancelacion.solicitante?.nombre || '—'}: {r.cancelacion.motivo}
+                    </div>
+                  )}
+                </td>
                 <td style={{ ...s.td, whiteSpace:'nowrap',
                              ...(r.fecha_requerida && r.fecha_requerida < hoy() ? s.atrasada : {}) }}>
                   {r.fecha_requerida ? fechaCorta(r.fecha_requerida) : '—'}
@@ -347,6 +394,28 @@ export default function Requerimientos({ usuario, onOrdenCreada, onCambio }) {
                         onClick={() => setEditando({ ...r, proveedor_sug: r.proveedor_sug || '' })}>
                         <Pencil size={12} /> Editar
                       </button>
+                      {conta && r.cancelacion && (<>
+                        <button style={s.btnGhost} disabled={cancelando === r.id}
+                          onClick={() => accionCancelacion(r, 'rechazar')} title="Rechazar la solicitud de cancelación">
+                          Rechazar
+                        </button>
+                        <button style={s.btnCancelarFila} disabled={cancelando === r.id}
+                          onClick={() => accionCancelacion(r, 'aprobar')} title="Aprobar la cancelación">
+                          <Check size={12} /> Cancelar
+                        </button>
+                      </>)}
+                      {conta && !r.cancelacion && (
+                        <button style={s.btnCancelarFila} disabled={cancelando === r.id}
+                          onClick={() => accionCancelacion(r, 'directo')} title="Cancelar este requerimiento">
+                          <XCircle size={12} /> Cancelar
+                        </button>
+                      )}
+                      {!conta && !r.cancelacion && (
+                        <button style={s.btnCancelarFila} disabled={cancelando === r.id}
+                          onClick={() => accionCancelacion(r, 'pedir')} title="Pedir a contabilidad que lo cancele">
+                          <XCircle size={12} /> Pedir cancelación
+                        </button>
+                      )}
                       {puedeBorrarTodo(usuario.rol) && (
                         <button style={s.btnBorrarFila} disabled={borrando} onClick={() => borrar([r])}
                           title="Borrar este requerimiento por completo (solo admin)"
@@ -425,6 +494,11 @@ function VistaSemana({ requerimientos, sel, toggle, seleccionar, onEditar, onNue
         <div style={s.reqDesc}>{r.descripcion}</div>
         <div style={s.reqMeta}>{r.cantidad} {r.unidad}{r.proveedor?.nombre ? ` · ${r.proveedor.nombre}` : ''}</div>
         {r.contrato && <div style={s.reqContrato}>{r.contrato}</div>}
+        {r.cancelacion && (
+          <div style={s.chipCancelacion} title={r.cancelacion.motivo}>
+            <XCircle size={11} style={{ flex:'none' }} /> Cancelación pedida
+          </div>
+        )}
       </div>
     </div>
   )
@@ -657,6 +731,12 @@ const s = {
                 display:'inline-flex', alignItems:'center', gap:6 },
   btnGhost: { background:'transparent', border:'1px solid var(--pc-borde)', padding:'5px 10px',
               borderRadius:7, fontSize:12, fontWeight:500, cursor:'pointer' },
+  btnCancelarFila: { background:'transparent', border:'1px solid var(--pc-borde)', padding:'5px 10px', borderRadius:7,
+                     fontSize:12, fontWeight:500, cursor:'pointer', color:'var(--pc-rojo)', whiteSpace:'nowrap',
+                     display:'inline-flex', alignItems:'center', gap:4 },
+  chipCancelacion: { display:'flex', alignItems:'center', gap:4, marginTop:4, fontSize:11.5, fontWeight:500,
+                     color:'var(--pc-rojo)', background:'var(--pc-rojo-bg)', padding:'2px 8px', borderRadius:6,
+                     width:'fit-content', maxWidth:'100%', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' },
   labelGap: { marginTop:12 },
   atrasada: { color:'var(--pc-rojo)', fontWeight:600 },
   vistas: { display:'inline-flex', gap:2, padding:3, marginBottom:12, borderRadius:9,
