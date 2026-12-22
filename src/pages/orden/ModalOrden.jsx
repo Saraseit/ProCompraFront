@@ -130,9 +130,11 @@ export default function ModalOrden({ orden, usuario, onClose, onCambio, onDescar
   const nDocumentos = (orden.adjuntos?.length || 0) + (orden.facturas?.length || 0)
   const ultimaCancelacion = (orden.historial || []).find((h) => h.evento === 'Cancelada')
   const ultimoCambio = e !== 'borrador' && (orden.historial || []).find((h) => EVENTOS_CAMBIO.includes(h.evento))
-  const solicitud = orden.cancelacion
+  // Puede haber varias solicitudes pendientes; cada usuario deja la suya.
+  const solicitudes = orden.cancelaciones || []
   const cancelable = ['borrador', 'autorizacion', 'autorizada'].includes(e)
-  const puedeSolicitar = !conta && cancelable && !solicitud
+  const yaPidio = solicitudes.some((x) => x.solicitante?.id === usuario.id)
+  const puedeSolicitar = !conta && cancelable && !yaPidio
   const puedeEditar = op && e !== 'rechazada'
   const puedeSurtir = op && ESTADOS_SURTIDO.includes(e)
   // Precio de cada partida contra su histórico (no aplica a una orden cancelada).
@@ -194,20 +196,22 @@ export default function ModalOrden({ orden, usuario, onClose, onCambio, onDescar
     })
   }
 
-  const resolverSolicitud = async (aprobar) => {
+  // Aprobar una cancela la orden y deja aprobadas todas las demás; rechazar es una por una.
+  const resolverSolicitud = async (solicitud, aprobar) => {
+    const quienes = [...new Set(solicitudes.map((x) => x.solicitante?.nombre || 'Alguien'))].join(', ')
     const r = await confirmar(aprobar ? {
       titulo: `Cancelar la orden #${orden.folio}`,
-      mensaje: `${solicitud.solicitante?.nombre || 'Alguien'} pidió cancelarla: «${solicitud.motivo}». `
+      mensaje: `${solicitudes.length === 1 ? `${quienes} pidió cancelarla: «${solicitud.motivo}».` : `Lo pidieron: ${quienes}.`} `
         + 'La orden se cancela y sus requerimientos regresan a la lista de pendientes.',
       textoBoton: 'Aprobar y cancelar', peligro: true,
     } : {
-      titulo: 'Rechazar la solicitud de cancelación',
-      mensaje: 'La orden sigue su curso. Se avisa a quien la pidió.',
+      titulo: `Rechazar la solicitud de ${solicitud.solicitante?.nombre || 'cancelación'}`,
+      mensaje: `«${solicitud.motivo}». La orden sigue su curso y se le avisa.`,
       pedirTexto: 'Motivo', textoBoton: 'Rechazar solicitud',
       placeholder: 'Por qué no se cancela',
     })
     if (!r) return
-    ejecutar(aprobar ? 'aprobar' : 'rechazar', async () => {
+    ejecutar(aprobar ? 'aprobar' : `rechazar-${solicitud.id}`, async () => {
       await api.post(`/cancelaciones/${solicitud.id}/resolver`, aprobar ? { aprobar: true } : { aprobar: false, respuesta: r })
       toast(aprobar ? `Orden #${orden.folio} cancelada` : 'Solicitud rechazada')
     })
@@ -311,26 +315,33 @@ export default function ModalOrden({ orden, usuario, onClose, onCambio, onDescar
             </div>
           )}
 
-          {solicitud && e !== 'rechazada' && (
-            <div style={{ ...s.aviso, display:'flex', alignItems:'center', gap:10, flexWrap:'wrap' }}>
-              <XCircle size={16} style={{ flex:'none' }} />
-              <span style={{ flex:'1 1 260px' }}>
-                <b>{solicitud.solicitante?.nombre || 'Alguien'} pidió cancelar esta orden:</b> {solicitud.motivo}
-                {!conta && <> · Esperando que contabilidad decida.</>}
-              </span>
-              {conta && (
-                <span style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
-                  <button style={{ ...bloqueado(s.btnGhost, ocupado), padding:'7px 12px' }} disabled={ocupado}
-                    onClick={() => resolverSolicitud(false)}>
-                    {etiqueta('rechazar', 'Rechazar')}
-                  </button>
+          {solicitudes.length > 0 && e !== 'rechazada' && (
+            <div style={{ ...s.aviso, display:'flex', flexDirection:'column', gap:8 }}>
+              <div style={{ display:'flex', alignItems:'center', gap:10, flexWrap:'wrap' }}>
+                <XCircle size={16} style={{ flex:'none' }} />
+                <b style={{ flex:'1 1 220px' }}>
+                  {solicitudes.length === 1 ? 'Piden cancelar esta orden' : `${solicitudes.length} solicitudes para cancelar esta orden`}
+                  {!conta && <span style={{ fontWeight:400 }}> · Esperando que contabilidad decida.</span>}
+                </b>
+                {conta && (
                   <button style={{ ...bloqueado(s.btnDanger, ocupado), padding:'7px 12px' }} disabled={ocupado || !cancelable}
-                    title={cancelable ? '' : 'La orden ya no se puede cancelar: rechaza la solicitud'}
-                    onClick={() => resolverSolicitud(true)}>
+                    title={cancelable ? '' : 'La orden ya no se puede cancelar: rechaza las solicitudes'}
+                    onClick={() => resolverSolicitud(solicitudes[0], true)}>
                     {etiqueta('aprobar', 'Aprobar cancelación')}
                   </button>
-                </span>
-              )}
+                )}
+              </div>
+              {solicitudes.map((x) => (
+                <div key={x.id} style={{ display:'flex', alignItems:'center', gap:10, flexWrap:'wrap', paddingLeft:26 }}>
+                  <span style={{ flex:'1 1 240px' }}><b>{x.solicitante?.nombre || 'Alguien'}:</b> {x.motivo}</span>
+                  {conta && (
+                    <button style={{ ...bloqueado(s.btnGhost, ocupado), padding:'5px 10px', fontSize:12 }} disabled={ocupado}
+                      onClick={() => resolverSolicitud(x, false)}>
+                      {etiqueta(`rechazar-${x.id}`, 'Rechazar')}
+                    </button>
+                  )}
+                </div>
+              ))}
             </div>
           )}
 

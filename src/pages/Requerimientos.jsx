@@ -200,8 +200,12 @@ export default function Requerimientos({ usuario, onOrdenCreada, onCambio }) {
   const [cancelando, setCancelando] = useState(null)
   const conta = esContabilidad(usuario.rol)
 
+  // Puede haber varias solicitudes pendientes: aprobar una cancela el requerimiento
+  // (el backend cierra las demás); rechazar las rechaza todas con el mismo motivo.
   async function accionCancelacion(r, accion) {
-    const quien = r.cancelacion?.solicitante?.nombre || 'Alguien'
+    const pendientes = r.cancelaciones || []
+    const quien = [...new Set(pendientes.map((x) => x.solicitante?.nombre || 'Alguien'))].join(', ') || 'Alguien'
+    const motivos = pendientes.map((x) => `«${x.motivo}»`).join(', ')
     const dialogos = {
       pedir: { titulo: `Pedir que se cancele “${r.descripcion}”`,
         mensaje: 'Contabilidad recibe la solicitud y decide. Mientras tanto sigue en pendientes.',
@@ -210,9 +214,9 @@ export default function Requerimientos({ usuario, onOrdenCreada, onCambio }) {
         mensaje: 'Sale de la lista de pendientes y ya no se le puede generar orden.',
         textoBoton: 'Cancelar requerimiento', peligro: true },
       aprobar: { titulo: `Cancelar “${r.descripcion}”`,
-        mensaje: `${quien} pidió cancelarlo: «${r.cancelacion?.motivo}». Sale de la lista de pendientes.`,
+        mensaje: `Lo pidió ${quien}: ${motivos}. Sale de la lista de pendientes.`,
         textoBoton: 'Aprobar y cancelar', peligro: true },
-      rechazar: { titulo: 'Rechazar la solicitud de cancelación',
+      rechazar: { titulo: pendientes.length > 1 ? `Rechazar las ${pendientes.length} solicitudes de cancelación` : 'Rechazar la solicitud de cancelación',
         mensaje: `Sigue en pendientes. Se avisa a ${quien}.`,
         pedirTexto: 'Motivo', textoBoton: 'Rechazar solicitud', placeholder: 'Por qué no se cancela' },
     }
@@ -222,8 +226,8 @@ export default function Requerimientos({ usuario, onOrdenCreada, onCambio }) {
     try {
       if (accion === 'pedir') await api.post('/cancelaciones', { tipo: 'requerimiento', id: r.id, motivo: r2 })
       else if (accion === 'directo') await api.delete(`/requerimientos/${r.id}`)
-      else await api.post(`/cancelaciones/${r.cancelacion.id}/resolver`,
-        accion === 'aprobar' ? { aprobar: true } : { aprobar: false, respuesta: r2 })
+      else if (accion === 'aprobar') await api.post(`/cancelaciones/${pendientes[0].id}/resolver`, { aprobar: true })
+      else for (const x of pendientes) await api.post(`/cancelaciones/${x.id}/resolver`, { aprobar: false, respuesta: r2 })
       toast({ pedir: 'Solicitud enviada a contabilidad', directo: 'Requerimiento cancelado',
               aprobar: 'Requerimiento cancelado', rechazar: 'Solicitud rechazada' }[accion])
       if (accion !== 'pedir' && accion !== 'rechazar') setSel((x) => ({ ...x, [r.id]: false }))
@@ -371,12 +375,12 @@ export default function Requerimientos({ usuario, onOrdenCreada, onCambio }) {
                 </td>
                 <td style={{...s.td, fontWeight:500}}>
                   {r.descripcion}
-                  {r.cancelacion && (
-                    <div style={s.chipCancelacion} title={r.cancelacion.motivo}>
+                  {(r.cancelaciones || []).map((x) => (
+                    <div key={x.id} style={s.chipCancelacion} title={x.motivo}>
                       <XCircle size={12} style={{ flex:'none' }} />
-                      Cancelación pedida por {r.cancelacion.solicitante?.nombre || '—'}: {r.cancelacion.motivo}
+                      Cancelación pedida por {x.solicitante?.nombre || '—'}: {x.motivo}
                     </div>
-                  )}
+                  ))}
                 </td>
                 <td style={{ ...s.td, whiteSpace:'nowrap',
                              ...(r.fecha_requerida && r.fecha_requerida < hoy() ? s.atrasada : {}) }}>
@@ -394,9 +398,10 @@ export default function Requerimientos({ usuario, onOrdenCreada, onCambio }) {
                         onClick={() => setEditando({ ...r, proveedor_sug: r.proveedor_sug || '' })}>
                         <Pencil size={12} /> Editar
                       </button>
-                      {conta && r.cancelacion && (<>
+                      {conta && r.cancelaciones?.length > 0 && (<>
                         <button style={s.btnGhost} disabled={cancelando === r.id}
-                          onClick={() => accionCancelacion(r, 'rechazar')} title="Rechazar la solicitud de cancelación">
+                          onClick={() => accionCancelacion(r, 'rechazar')}
+                          title={r.cancelaciones.length > 1 ? 'Rechazar todas las solicitudes de cancelación' : 'Rechazar la solicitud de cancelación'}>
                           Rechazar
                         </button>
                         <button style={s.btnCancelarFila} disabled={cancelando === r.id}
@@ -404,13 +409,13 @@ export default function Requerimientos({ usuario, onOrdenCreada, onCambio }) {
                           <Check size={12} /> Cancelar
                         </button>
                       </>)}
-                      {conta && !r.cancelacion && (
+                      {conta && !r.cancelaciones?.length && (
                         <button style={s.btnCancelarFila} disabled={cancelando === r.id}
                           onClick={() => accionCancelacion(r, 'directo')} title="Cancelar este requerimiento">
                           <XCircle size={12} /> Cancelar
                         </button>
                       )}
-                      {!conta && !r.cancelacion && (
+                      {!conta && !(r.cancelaciones || []).some((x) => x.solicitante?.id === usuario.id) && (
                         <button style={s.btnCancelarFila} disabled={cancelando === r.id}
                           onClick={() => accionCancelacion(r, 'pedir')} title="Pedir a contabilidad que lo cancele">
                           <XCircle size={12} /> Pedir cancelación
@@ -494,9 +499,10 @@ function VistaSemana({ requerimientos, sel, toggle, seleccionar, onEditar, onNue
         <div style={s.reqDesc}>{r.descripcion}</div>
         <div style={s.reqMeta}>{r.cantidad} {r.unidad}{r.proveedor?.nombre ? ` · ${r.proveedor.nombre}` : ''}</div>
         {r.contrato && <div style={s.reqContrato}>{r.contrato}</div>}
-        {r.cancelacion && (
-          <div style={s.chipCancelacion} title={r.cancelacion.motivo}>
-            <XCircle size={11} style={{ flex:'none' }} /> Cancelación pedida
+        {r.cancelaciones?.length > 0 && (
+          <div style={s.chipCancelacion} title={r.cancelaciones.map((x) => x.motivo).join(' · ')}>
+            <XCircle size={11} style={{ flex:'none' }} />
+            {r.cancelaciones.length > 1 ? `${r.cancelaciones.length} pedidos de cancelación` : 'Cancelación pedida'}
           </div>
         )}
       </div>
